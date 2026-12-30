@@ -1,12 +1,9 @@
-import calendar
 import os
-import secrets
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from flask import (
     render_template, request, redirect,
     url_for, session, flash, jsonify
 )
-from werkzeug.security import generate_password_hash, check_password_hash
 from psycopg.rows import dict_row
 from app import app
 from app.decorators import (
@@ -18,10 +15,17 @@ from app.decorators import (
     api_user_required,
 )
 from app.utils import (
-    simpan_gambar_valid,
+    cek_pengingat_jatuh_tempo,
+    generate_token_code,
     hapus_file_upload,
-    simpan_gambar_upload,
     hapus_gambar_upload,
+    hash_password,
+    hitung_sisa_hari,
+    normalisasi_periode_bulan,
+    simpan_gambar_upload,
+    simpan_gambar_valid,
+    tambah_satu_bulan,
+    verify_password,
 )
 from database import get_db_connection
 
@@ -37,9 +41,17 @@ LABEL_STATUS_KELUHAN = {
     "selesai": "Selesai",
 }
 
+NAMA_BULAN_ID = (
+    "",
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+)
+
 METODE_PEMBAYARAN_VALID = {"tunai", "non-tunai"}
 STATUS_PEMBAYARAN_VALID = {"diproses", "diterima", "ditolak"}
+STATUS_AKUN_VALID = {"aktif", "pengajuan_keluar", "nonaktif"}
 KATEGORI_INBOX_VALID = {"keluhan", "pembayaran", "pengingat", "keluar_kos"}
+MAX_DURASI_TOKEN_JAM = 8760  # 1 tahun
 
 
 @app.context_processor
@@ -78,6 +90,18 @@ def api_error(message="Permintaan gagal.", status_code=400, errors=None):
     }), status_code
 
 
+def get_json_object(required: bool = False) -> tuple[dict | None, str | None]:
+    """Mengambil body JSON dan memastikan tipenya object."""
+    raw = request.get_json(silent=True)
+    if raw is None:
+        if required:
+            return None, "Data JSON tidak ditemukan atau tidak valid."
+        return {}, None
+    if not isinstance(raw, dict):
+        return None, "Body JSON harus berupa object."
+    return raw, None
+
+
 def serialisasi_json(obj):
     if isinstance(obj, (date, datetime)):
         return obj.isoformat()
@@ -88,70 +112,65 @@ def serialisasi_json(obj):
     return obj
 
 
-def password_cocok(tersimpan, input_password):
-    """Mendukung password ter-hash maupun password lama (plain text)."""
-    if tersimpan.startswith(("scrypt:", "pbkdf2:")):
-        return check_password_hash(tersimpan, input_password)
-    return tersimpan == input_password
+def is_valid_int(value) -> bool:
+    """Menolak bool karena bool merupakan turunan int di Python."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
-def tambah_satu_bulan(tgl: date) -> date:
-    """Menambah 1 bulan kalender dengan aman (mis. 31 Jan -> 28/29 Feb)."""
-    tahun = tgl.year + (1 if tgl.month == 12 else 0)
-    bulan = 1 if tgl.month == 12 else tgl.month + 1
-    hari_maks = calendar.monthrange(tahun, bulan)[1]
-    return date(tahun, bulan, min(tgl.day, hari_maks))
+def format_bulan_id(tgl: date) -> str:
+    return f"{NAMA_BULAN_ID[tgl.month]} {tgl.year}"
 
 
 def parse_periode_bulan(raw: str) -> date:
-    """Menerima format YYYY-MM atau YYYY-MM-DD dan menormalisasi ke tanggal 1."""
+    """Menerima format YYYY-MM atau YYYY-MM-DD dan mengunci ke tanggal 1."""
     nilai = (raw or "").strip()
     if len(nilai) == 7:
-        return datetime.strptime(nilai + "-01", "%Y-%m-%d").date()
-    return datetime.strptime(nilai, "%Y-%m-%d").date().replace(day=1)
+        tgl = datetime.strptime(nilai + "-01", "%Y-%m-%d").date()
+    else:
+        tgl = datetime.strptime(nilai, "%Y-%m-%d").date()
+    return normalisasi_periode_bulan(tgl)
 
 
 def hitung_pengingat(tanggal_jatuh_tempo: date | None) -> dict | None:
-    """Menghitung status pengingat H-7, H-1, atau terlambat dari tanggal jatuh tempo."""
+    """Membungkus helper utils.py agar ambang H-7/H-1/Terlambat konsisten."""
     if not tanggal_jatuh_tempo:
         return None
-    sisa = (tanggal_jatuh_tempo - date.today()).days
-    periode = tanggal_jatuh_tempo.isoformat()
+    label, kunci = cek_pengingat_jatuh_tempo(tanggal_jatuh_tempo)
+    if not label or not kunci:
+        return None
 
-    if sisa < 0:
+    sisa = hitung_sisa_hari(tanggal_jatuh_tempo)
+    tgl_teks = tanggal_jatuh_tempo.strftime("%d-%m-%Y")
+
+    if label == "Terlambat":
         return {
-            "label": "Terlambat",
+            "label": label,
             "sisa_hari": sisa,
             "level": "danger",
-            "kunci": f"{periode}_OVERDUE",
+            "kunci": kunci,
             "pesan": (
-                f"Pembayaran sewa melewati jatuh tempo ({tanggal_jatuh_tempo.strftime('%d-%m-%Y')}) "
+                f"Pembayaran sewa melewati jatuh tempo ({tgl_teks}) "
                 f"selama {abs(sisa)} hari. Segera lakukan perpanjangan dan unggah bukti bayar."
             ),
         }
-    if sisa <= 1:
+    if label == "H-1":
         return {
-            "label": "H-1",
+            "label": label,
             "sisa_hari": sisa,
             "level": "danger",
-            "kunci": f"{periode}_H1",
+            "kunci": kunci,
             "pesan": (
                 f"Pengingat H-1: jatuh tempo pembayaran sewa Anda pada "
-                f"{tanggal_jatuh_tempo.strftime('%d-%m-%Y')} ({'hari ini' if sisa == 0 else 'besok'})."
+                f"{tgl_teks} ({'hari ini' if sisa == 0 else 'besok'})."
             ),
         }
-    if sisa <= 7:
-        return {
-            "label": "H-7",
-            "sisa_hari": sisa,
-            "level": "warning",
-            "kunci": f"{periode}_H7",
-            "pesan": (
-                f"Pengingat H-7: jatuh tempo pembayaran sewa Anda tersisa {sisa} hari "
-                f"({tanggal_jatuh_tempo.strftime('%d-%m-%Y')})."
-            ),
-        }
-    return None
+    return {
+        "label": label,
+        "sisa_hari": sisa,
+        "level": "warning",
+        "kunci": kunci,
+        "pesan": f"Pengingat H-7: jatuh tempo pembayaran sewa Anda tersisa {sisa} hari ({tgl_teks}).",
+    }
 
 
 def sinkronkan_pengingat_inbox(cur, pengguna_id: int, tanggal_jatuh_tempo: date | None):
@@ -186,7 +205,6 @@ def proses_autentikasi(identitas: str, password: str):
     """
     Mengecek akun Admin (berdasarkan username) terlebih dahulu,
     lalu akun User (berdasarkan no_hp, memprioritaskan akun aktif/pengajuan_keluar).
-    Mengembalikan tuple (role, row_dict, error_msg, error_code).
     """
     with get_db_connection() as connection:
         with connection.cursor(row_factory=dict_row) as cur:
@@ -195,7 +213,7 @@ def proses_autentikasi(identitas: str, password: str):
                 (identitas,),
             )
             admin = cur.fetchone()
-            if admin and password_cocok(admin["password"], password):
+            if admin and verify_password(password, admin["password"]):
                 return "admin", admin, None, 200
 
             cur.execute(
@@ -212,7 +230,7 @@ def proses_autentikasi(identitas: str, password: str):
             )
             user = cur.fetchone()
 
-    if not user or not password_cocok(user["password"], password):
+    if not user or not verify_password(password, user["password"]):
         return None, None, "Nomor HP/username atau password salah.", 401
 
     if user["status_akun"] == "nonaktif":
@@ -235,27 +253,34 @@ def simpan_session_login(role: str, akun: dict):
 
 def proses_registrasi_token(token_raw, nama_lengkap, no_hp, password, kamar_id_opsional=None):
     """Transaksi atomik registrasi mandiri memakai token sekali pakai (tanpa username/email)."""
-    kode_token = (token_raw or "").strip().upper()
-    nama = (nama_lengkap or "").strip()
-    hp = (no_hp or "").strip()
+    kode_token = str(token_raw or "").strip().upper()
+    nama = str(nama_lengkap or "").strip()
+    hp = str(no_hp or "").strip()
+    pwd = password if isinstance(password, str) else ""
 
-    if not kode_token or not nama or not hp or not password:
+    if not kode_token or not nama or not hp or not pwd:
         return None, "Token, nama lengkap, nomor HP, dan password wajib diisi.", 400
-    if len(password) < 8:
+    if len(kode_token) > 255:
+        return None, "Kode token registrasi terlalu panjang.", 400
+    if len(nama) > 100:
+        return None, "Nama lengkap maksimal 100 karakter.", 400
+    if len(hp) > 20:
+        return None, "Nomor HP maksimal 20 karakter.", 400
+    if len(pwd) < 8:
         return None, "Password minimal 8 karakter.", 400
+
+    kamar_id_input = None
     if kamar_id_opsional is not None and str(kamar_id_opsional).strip() != "":
-        if not str(kamar_id_opsional).strip().isdigit():
+        if isinstance(kamar_id_opsional, bool) or not str(kamar_id_opsional).strip().isdigit():
             return None, "Pilihan kamar tidak valid.", 400
         kamar_id_input = int(str(kamar_id_opsional).strip())
-    else:
-        kamar_id_input = None
 
     with get_db_connection() as connection:
         with connection.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
                 SELECT id, token, kamar_id, digunakan,
-                       (berlaku_sampai < NOW()) AS kedaluwarsa
+                       (berlaku_sampai < NOW()::timestamp) AS kedaluwarsa
                 FROM token_registrasi
                 WHERE token = %s
                 FOR UPDATE
@@ -312,7 +337,7 @@ def proses_registrasi_token(token_raw, nama_lengkap, no_hp, password, kamar_id_o
                 (
                     nama,
                     hp,
-                    generate_password_hash(password),
+                    hash_password(pwd),
                     token_data["kamar_id"],
                     token_data["id"],
                     tanggal_mulai,
@@ -351,28 +376,100 @@ def buat_token_kamar(cur, kamar_id: int, admin_id: int, durasi_jam: int = 168):
     cur.execute(
         """
         SELECT id FROM token_registrasi
-        WHERE kamar_id = %s AND digunakan = FALSE AND berlaku_sampai > NOW()
+        WHERE kamar_id = %s AND digunakan = FALSE AND berlaku_sampai > NOW()::timestamp
         """,
         (kamar_id,),
     )
     if cur.fetchone():
         return None, f"Kamar {kamar['nomor_kamar']} masih memiliki token aktif yang belum digunakan.", 409
 
-    jam = max(1, int(durasi_jam))
-    kode_token = f"KOS-{secrets.token_hex(4).upper()}"
-    berlaku_sampai = datetime.now() + timedelta(hours=jam)
+    jam = min(max(1, int(durasi_jam)), MAX_DURASI_TOKEN_JAM)
+    kode_token = generate_token_code()
 
     cur.execute(
         """
         INSERT INTO token_registrasi (token, kamar_id, admin_id, digunakan, berlaku_sampai)
-        VALUES (%s, %s, %s, FALSE, %s)
+        VALUES (%s, %s, %s, FALSE, (NOW() + make_interval(hours => %s))::timestamp)
         RETURNING id, token, kamar_id, digunakan, dibuat_pada, berlaku_sampai
         """,
-        (kode_token, kamar["id"], admin_id, berlaku_sampai),
+        (kode_token, kamar["id"], admin_id, jam),
     )
     hasil = cur.fetchone()
     hasil["nomor_kamar"] = kamar["nomor_kamar"]
     return hasil, "Token registrasi berhasil dibuat.", 201
+
+
+def proses_pembayaran_tunai(cur, pengguna_id: int, tanggal_periode: date, nama_bukti: str, admin_id: int):
+    cur.execute(
+        """
+        SELECT pg.id, km.harga::int AS harga
+        FROM pengguna pg
+        JOIN kamar km ON pg.kamar_id = km.id
+        WHERE pg.id = %s AND pg.status_akun != 'nonaktif'
+        FOR UPDATE OF pg
+        """,
+        (pengguna_id,),
+    )
+    penghuni = cur.fetchone()
+    if not penghuni:
+        return None, "Data penghuni aktif tidak ditemukan.", 404
+
+    cur.execute(
+        """
+        SELECT id, status FROM pembayaran
+        WHERE pengguna_id = %s
+          AND periode_bulan = %s
+          AND status IN ('diproses', 'diterima')
+        """,
+        (pengguna_id, tanggal_periode),
+    )
+    pembayaran_ada = cur.fetchone()
+    if pembayaran_ada:
+        if pembayaran_ada["status"] == "diterima":
+            return None, "Pembayaran untuk periode tersebut sudah diterima.", 409
+        return (
+            None,
+            "Ada bukti bayar untuk periode tersebut yang sedang diproses. Verifikasi terlebih dahulu.",
+            409,
+        )
+
+    cur.execute(
+        """
+        INSERT INTO pembayaran (
+            pengguna_id, jumlah, metode_pembayaran, status,
+            bukti_pembayaran, periode_bulan, diverifikasi_pada, admin_id
+        )
+        VALUES (%s, %s, 'tunai', 'diterima', %s, %s, NOW(), %s)
+        RETURNING id, pengguna_id, jumlah::int AS jumlah, metode_pembayaran,
+                  status, bukti_pembayaran, periode_bulan, diverifikasi_pada
+        """,
+        (pengguna_id, penghuni["harga"], nama_bukti, tanggal_periode, admin_id),
+    )
+    hasil = cur.fetchone()
+
+    cur.execute(
+        """
+        UPDATE pengguna
+        SET tanggal_jatuh_tempo = (tanggal_jatuh_tempo + INTERVAL '1 month')::date
+        WHERE id = %s
+        RETURNING tanggal_jatuh_tempo
+        """,
+        (pengguna_id,),
+    )
+    jt_baru = cur.fetchone()["tanggal_jatuh_tempo"]
+    hasil["tanggal_jatuh_tempo_baru"] = jt_baru
+
+    tambah_inbox(
+        cur,
+        pengguna_id,
+        "pembayaran",
+        (
+            f"Pembayaran tunai periode {format_bulan_id(tanggal_periode)} telah dicatat dan Diterima. "
+            f"Jatuh tempo hingga {jt_baru.strftime('%d-%m-%Y')}."
+        ),
+        pembayaran_id=hasil["id"],
+    )
+    return hasil, "Pembayaran tunai berhasil dicatat dan jatuh tempo diperpanjang 1 bulan.", 201
 
 
 # ---------------------------------------------------------
@@ -402,7 +499,6 @@ def index():
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
-        # Mendukung input bernama 'no_hp' maupun 'username' (Admin/form lama)
         identitas = (
             request.form.get("no_hp")
             or request.form.get("username")
@@ -721,6 +817,8 @@ def admin_kamar():
 
         if not nomor_kamar or not harga:
             flash("Nomor kamar dan harga sewa wajib diisi.", "danger")
+        elif len(nomor_kamar) > 10:
+            flash("Nomor kamar maksimal 10 karakter.", "danger")
         elif not harga.isdigit() or int(harga) <= 0:
             flash("Harga sewa harus berupa angka positif.", "danger")
         else:
@@ -798,6 +896,10 @@ def ubah_status_kamar(kamar_id):
                     "UPDATE kamar SET status = %s WHERE id = %s",
                     (status_baru, kamar_id),
                 )
+                if cur.rowcount == 0:
+                    flash("Kamar tidak ditemukan.", "danger")
+                    return redirect(url_for("admin_kamar"))
+
         flash("Status kamar berhasil diperbarui.", "success")
     except Exception:
         app.logger.exception("Kesalahan saat mengubah status kamar")
@@ -820,37 +922,56 @@ def admin_token():
         if not kamar_id.isdigit():
             flash("Pilihan kamar kosong wajib diisi.", "danger")
         else:
-            if durasi_hari.isdigit():
-                jam = max(1, int(durasi_hari)) * 24
-            elif durasi_jam.isdigit():
-                jam = max(1, int(durasi_jam))
-            else:
-                jam = 168  # default 7 hari selaras db_kost.sql
+            jam = 168
+            durasi_valid = True
+            if durasi_hari:
+                if not durasi_hari.isdigit() or int(durasi_hari) < 1:
+                    flash("Durasi hari harus berupa angka bulat minimal 1.", "danger")
+                    durasi_valid = False
+                else:
+                    jam = int(durasi_hari) * 24
+                    if jam > MAX_DURASI_TOKEN_JAM:
+                        flash(f"Durasi token maksimal {MAX_DURASI_TOKEN_JAM // 24} hari.", "danger")
+                        durasi_valid = False
+            elif durasi_jam:
+                if not durasi_jam.isdigit() or int(durasi_jam) < 1:
+                    flash("Durasi jam harus berupa angka bulat minimal 1.", "danger")
+                    durasi_valid = False
+                else:
+                    jam = int(durasi_jam)
+                    if jam > MAX_DURASI_TOKEN_JAM:
+                        flash(f"Durasi token maksimal {MAX_DURASI_TOKEN_JAM} jam.", "danger")
+                        durasi_valid = False
 
-            try:
-                with get_db_connection() as connection:
-                    with connection.cursor(row_factory=dict_row) as cur:
-                        hasil, pesan, code = buat_token_kamar(
-                            cur, int(kamar_id), session["user_id"], jam
-                        )
-                        if code >= 400:
-                            flash(pesan, "warning" if code == 409 else "danger")
-                        else:
-                            token_baru = {
-                                "kode": hasil["token"],
-                                "nomor_kamar": hasil["nomor_kamar"],
-                                "berlaku_sampai": hasil["berlaku_sampai"].strftime("%d-%m-%Y %H:%M"),
-                            }
-                            flash(pesan, "success")
-            except Exception:
-                app.logger.exception("Kesalahan saat membuat token")
-                flash("Gagal menerbitkan token registrasi.", "danger")
+            if durasi_valid:
+                try:
+                    with get_db_connection() as connection:
+                        with connection.cursor(row_factory=dict_row) as cur:
+                            hasil, pesan, code = buat_token_kamar(
+                                cur, int(kamar_id), session["user_id"], jam
+                            )
+                            if code >= 400:
+                                flash(pesan, "warning" if code == 409 else "danger")
+                            else:
+                                token_baru = {
+                                    "kode": hasil["token"],
+                                    "nomor_kamar": hasil["nomor_kamar"],
+                                    "berlaku_sampai": hasil["berlaku_sampai"].strftime("%d-%m-%Y %H:%M"),
+                                }
+                                flash(pesan, "success")
+                except Exception:
+                    app.logger.exception("Kesalahan saat membuat token")
+                    flash("Gagal menerbitkan token registrasi.", "danger")
 
     kamar_kosong = []
     riwayat_token = []
+    waktu_sekarang = datetime.now()
     try:
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
+                cur.execute("SELECT NOW()::timestamp AS sekarang")
+                waktu_sekarang = cur.fetchone()["sekarang"]
+
                 cur.execute(
                     """
                     SELECT id, nomor_kamar, harga::int AS harga
@@ -864,7 +985,9 @@ def admin_token():
                 cur.execute(
                     """
                     SELECT t.id, t.token, t.digunakan, t.dibuat_pada,
-                           t.berlaku_sampai, t.digunakan_pada, k.nomor_kamar
+                           t.berlaku_sampai, t.digunakan_pada,
+                           (t.berlaku_sampai < NOW()::timestamp) AS kedaluwarsa,
+                           k.nomor_kamar
                     FROM token_registrasi t
                     JOIN kamar k ON t.kamar_id = k.id
                     ORDER BY t.id DESC
@@ -881,7 +1004,7 @@ def admin_token():
         kamar_kosong=kamar_kosong,
         riwayat_token=riwayat_token,
         token_baru=token_baru,
-        waktu_sekarang=datetime.now(),
+        waktu_sekarang=waktu_sekarang,
     )
 
 
@@ -899,6 +1022,8 @@ def keluhan_penghuni():
             flash("Judul dan isi keluhan wajib diisi.", "danger")
         elif len(judul) > 100:
             flash("Judul keluhan maksimal 100 karakter.", "danger")
+        elif len(kategori) > 50:
+            flash("Kategori keluhan maksimal 50 karakter.", "danger")
         else:
             folder_upload = os.path.join(app.root_path, "static", "uploads", "keluhan")
             nama_foto, pesan_error_file = simpan_gambar_valid(daftar_file, folder_upload, max_files=3)
@@ -1032,7 +1157,7 @@ def update_keluhan_admin(keluhan_id):
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT id, pengguna_id, judul, status FROM keluhan WHERE id = %s",
+                    "SELECT id, pengguna_id, judul, status FROM keluhan WHERE id = %s FOR UPDATE",
                     (keluhan_id,),
                 )
                 keluhan = cur.fetchone()
@@ -1057,7 +1182,7 @@ def update_keluhan_admin(keluhan_id):
                     """
                     UPDATE keluhan
                     SET status = %s,
-                        catatan_admin = %s,
+                        catatan_admin = COALESCE(%s, catatan_admin),
                         admin_id = %s,
                         selesai_pada = CASE
                             WHEN %s = 'selesai' THEN COALESCE(selesai_pada, NOW())
@@ -1107,14 +1232,18 @@ def pembayaran_penghuni():
             flash("Periode bulan pembayaran wajib dipilih.", "danger")
             return redirect(url_for("pembayaran_penghuni"))
 
+        try:
+            tanggal_periode = parse_periode_bulan(periode_bulan)
+        except ValueError:
+            flash("Format periode bulan tidak valid.", "danger")
+            return redirect(url_for("pembayaran_penghuni"))
+
         nama_bukti, error_upload = simpan_gambar_upload(bukti_file, folder_bukti)
         if error_upload:
             flash(error_upload, "danger")
             return redirect(url_for("pembayaran_penghuni"))
 
         try:
-            tanggal_periode = parse_periode_bulan(periode_bulan)
-
             with get_db_connection() as connection:
                 with connection.cursor(row_factory=dict_row) as cur:
                     cur.execute(
@@ -1168,15 +1297,12 @@ def pembayaran_penghuni():
                         cur,
                         session["user_id"],
                         "pembayaran",
-                        f"Bukti pembayaran periode {tanggal_periode.strftime('%B %Y')} telah diunggah dengan status Diproses.",
+                        f"Bukti pembayaran periode {format_bulan_id(tanggal_periode)} telah diunggah dengan status Diproses.",
                         pembayaran_id=pembayaran_id,
                     )
 
             flash("Bukti pembayaran berhasil diunggah (status Diproses) dan masuk ke Inbox.", "success")
             return redirect(url_for("pembayaran_penghuni"))
-        except ValueError:
-            hapus_gambar_upload(folder_bukti, nama_bukti)
-            flash("Format periode bulan tidak valid.", "danger")
         except Exception as e:
             hapus_gambar_upload(folder_bukti, nama_bukti)
             app.logger.exception("Kesalahan saat mengunggah bukti pembayaran")
@@ -1309,9 +1435,11 @@ def verifikasi_pembayaran(pembayaran_id):
             with connection.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """
-                    SELECT id, pengguna_id, periode_bulan, status
-                    FROM pembayaran
-                    WHERE id = %s
+                    SELECT pb.id, pb.pengguna_id, pb.periode_bulan, pb.status, pg.status_akun
+                    FROM pembayaran pb
+                    JOIN pengguna pg ON pb.pengguna_id = pg.id
+                    WHERE pb.id = %s
+                    FOR UPDATE OF pb, pg
                     """,
                     (pembayaran_id,),
                 )
@@ -1321,11 +1449,15 @@ def verifikasi_pembayaran(pembayaran_id):
                     flash("Data pembayaran tidak ditemukan.", "danger")
                     return redirect(url_for("admin_pembayaran"))
 
+                if pembayaran["status_akun"] == "nonaktif":
+                    flash("Akun penghuni sudah nonaktif, verifikasi pembayaran tidak dapat diproses.", "warning")
+                    return redirect(url_for("admin_pembayaran"))
+
                 if pembayaran["status"] != "diproses":
                     flash("Hanya pembayaran berstatus Diproses yang dapat diverifikasi.", "info")
                     return redirect(url_for("admin_pembayaran"))
 
-                periode_teks = pembayaran["periode_bulan"].strftime("%B %Y")
+                periode_teks = format_bulan_id(pembayaran["periode_bulan"])
 
                 if aksi == "setujui":
                     cur.execute(
@@ -1395,6 +1527,12 @@ def catat_pembayaran_tunai():
         flash("Penghuni dan periode bulan wajib dipilih.", "danger")
         return redirect(url_for("admin_pembayaran"))
 
+    try:
+        tanggal_periode = parse_periode_bulan(periode_bulan)
+    except ValueError:
+        flash("Format periode bulan tidak valid.", "danger")
+        return redirect(url_for("admin_pembayaran"))
+
     folder_bukti = os.path.join(app.root_path, "static", "uploads", "pembayaran")
     nama_bukti, error_upload = simpan_gambar_upload(bukti_file, folder_bukti)
     if error_upload:
@@ -1402,80 +1540,23 @@ def catat_pembayaran_tunai():
         return redirect(url_for("admin_pembayaran"))
 
     try:
-        tanggal_periode = parse_periode_bulan(periode_bulan)
-
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    """
-                    SELECT pg.id, km.harga::int AS harga
-                    FROM pengguna pg
-                    JOIN kamar km ON pg.kamar_id = km.id
-                    WHERE pg.id = %s AND pg.status_akun != 'nonaktif'
-                    """,
-                    (int(pengguna_id),),
+                hasil, pesan, code = proses_pembayaran_tunai(
+                    cur, int(pengguna_id), tanggal_periode, nama_bukti, session["user_id"]
                 )
-                penghuni = cur.fetchone()
-                if not penghuni:
-                    hapus_gambar_upload(folder_bukti, nama_bukti)
-                    flash("Data penghuni aktif tidak ditemukan.", "danger")
-                    return redirect(url_for("admin_pembayaran"))
-
-                cur.execute(
-                    """
-                    SELECT id, status FROM pembayaran
-                    WHERE pengguna_id = %s
-                      AND periode_bulan = %s
-                      AND status IN ('diproses', 'diterima')
-                    """,
-                    (int(pengguna_id), tanggal_periode),
-                )
-                pembayaran_ada = cur.fetchone()
-                if pembayaran_ada:
-                    hapus_gambar_upload(folder_bukti, nama_bukti)
-                    if pembayaran_ada["status"] == "diterima":
-                        flash("Pembayaran untuk periode tersebut sudah diterima.", "warning")
-                    else:
-                        flash("Ada bukti bayar untuk periode tersebut yang sedang diproses. Verifikasi terlebih dahulu.", "warning")
-                    return redirect(url_for("admin_pembayaran"))
-
-                cur.execute(
-                    """
-                    INSERT INTO pembayaran (
-                        pengguna_id, jumlah, metode_pembayaran, status,
-                        bukti_pembayaran, periode_bulan, diverifikasi_pada, admin_id
-                    )
-                    VALUES (%s, %s, 'tunai', 'diterima', %s, %s, NOW(), %s)
-                    RETURNING id
-                    """,
-                    (int(pengguna_id), penghuni["harga"], nama_bukti, tanggal_periode, session["user_id"]),
-                )
-                pembayaran_id = cur.fetchone()["id"]
-                cur.execute(
-                    """
-                    UPDATE pengguna
-                    SET tanggal_jatuh_tempo = (tanggal_jatuh_tempo + INTERVAL '1 month')::date
-                    WHERE id = %s
-                    RETURNING tanggal_jatuh_tempo
-                    """,
-                    (int(pengguna_id),),
-                )
-                jt_baru = cur.fetchone()["tanggal_jatuh_tempo"]
-                tambah_inbox(
-                    cur,
-                    int(pengguna_id),
-                    "pembayaran",
-                    f"Pembayaran tunai periode {tanggal_periode.strftime('%B %Y')} telah dicatat dan Diterima. Jatuh tempo hingga {jt_baru.strftime('%d-%m-%Y')}.",
-                    pembayaran_id=pembayaran_id,
-                )
-        flash("Pembayaran tunai berhasil dicatat dan jatuh tempo diperpanjang 1 bulan.", "success")
-    except ValueError:
-        hapus_gambar_upload(folder_bukti, nama_bukti)
-        flash("Format periode bulan tidak valid.", "danger")
-    except Exception:
+        if code >= 400 or not hasil:
+            hapus_gambar_upload(folder_bukti, nama_bukti)
+            flash(pesan, "warning" if code == 409 else "danger")
+        else:
+            flash(pesan, "success")
+    except Exception as e:
         hapus_gambar_upload(folder_bukti, nama_bukti)
         app.logger.exception("Kesalahan saat mencatat pembayaran tunai")
-        flash("Gagal mencatat pembayaran tunai.", "danger")
+        if getattr(e, "sqlstate", None) == "23505":
+            flash("Pembayaran untuk periode tersebut sudah ada.", "warning")
+        else:
+            flash("Gagal mencatat pembayaran tunai.", "danger")
 
     return redirect(url_for("admin_pembayaran"))
 
@@ -1580,7 +1661,7 @@ def ajukan_keluar_kos():
     )
 
 
-# --- ADMIN: KELOLA PENGHUNI & TUTUP AKUN ---
+# --- ADMIN: KELOLA PENGHUNI & KELUAR KOS ---
 @app.route("/admin/penghuni", methods=["GET"])
 @admin_required
 def admin_penghuni():
@@ -1656,6 +1737,49 @@ def nonaktifkan_penghuni(pengguna_id):
     return redirect(url_for("admin_penghuni"))
 
 
+@app.route("/admin/penghuni/<int:pengguna_id>/tolak-keluar", methods=["POST"])
+@admin_required
+def tolak_keluar_penghuni(pengguna_id):
+    pesan_inbox = request.form.get("pesan_inbox", "").strip()
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor(row_factory=dict_row) as cur:
+                cur.execute(
+                    "SELECT id, status_akun FROM pengguna WHERE id = %s FOR UPDATE",
+                    (pengguna_id,),
+                )
+                penghuni = cur.fetchone()
+
+                if not penghuni:
+                    flash("Data penghuni tidak ditemukan.", "danger")
+                    return redirect(url_for("admin_penghuni"))
+
+                if penghuni["status_akun"] != "pengajuan_keluar":
+                    flash("Akun penghuni tidak sedang mengajukan keluar kos.", "warning")
+                    return redirect(url_for("admin_penghuni"))
+
+                cur.execute(
+                    """
+                    UPDATE pengguna
+                    SET status_akun = 'aktif', alasan_keluar = NULL
+                    WHERE id = %s
+                    """,
+                    (pengguna_id,),
+                )
+                tambah_inbox(
+                    cur,
+                    pengguna_id,
+                    "keluar_kos",
+                    pesan_inbox or "Pengajuan keluar kos ditolak. Akun Anda tetap aktif.",
+                )
+        flash("Pengajuan keluar kos ditolak dan akun penghuni kembali aktif.", "success")
+    except Exception:
+        app.logger.exception("Kesalahan saat menolak pengajuan keluar kos")
+        flash("Gagal menolak pengajuan keluar kos.", "danger")
+
+    return redirect(url_for("admin_penghuni"))
+
+
 @app.route("/logout")
 def logout():
     session.clear()
@@ -1726,7 +1850,10 @@ def api_detail_kamar(kamar_id):
 
 @app.route("/api/auth/register", methods=["POST"])
 def api_auth_register():
-    data = request.get_json(silent=True) or {}
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
+
     try:
         user_baru, pesan, code = proses_registrasi_token(
             data.get("token"),
@@ -1748,12 +1875,14 @@ def api_auth_register():
 @app.route("/api/auth/login", methods=["POST"])
 @app.route("/api/login", methods=["POST"])
 def api_login():
-    data = request.get_json(silent=True)
+    data, err_json = get_json_object(required=True)
+    if err_json:
+        return api_error(err_json, 400)
     if not data:
         return api_error("Data JSON tidak ditemukan.", 400)
 
-    identitas = (data.get("no_hp") or data.get("username") or "").strip()
-    password = data.get("password", "")
+    identitas = str(data.get("no_hp") or data.get("username") or "").strip()
+    password = data.get("password") if isinstance(data.get("password"), str) else ""
     if not identitas or not password:
         return api_error("Nomor HP/username dan password wajib diisi.", 400)
 
@@ -1791,16 +1920,28 @@ def api_auth_logout():
 @app.route("/api/kamar", methods=["POST"])
 @api_admin_required
 def api_tambah_kamar():
-    data = request.get_json(silent=True) or {}
-    nomor_kamar = str(data.get("nomor_kamar", "")).strip().upper()
-    harga = data.get("harga")
-    status_kamar = str(data.get("status", "kosong")).strip().lower()
-    fasilitas = data.get("fasilitas")
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
 
-    if not nomor_kamar or not isinstance(harga, int) or harga <= 0:
-        return api_error("nomor_kamar wajib diisi dan harga harus bilangan bulat > 0.", 400)
+    nomor_kamar = str(data.get("nomor_kamar") or "").strip().upper()
+    harga = data.get("harga")
+    status_kamar = (
+        str(data.get("status") or "").strip().lower()
+        if "status" in data
+        else "kosong"
+    )
+    fasilitas_raw = data.get("fasilitas")
+
+    if not nomor_kamar or len(nomor_kamar) > 10:
+        return api_error("nomor_kamar wajib diisi (maksimal 10 karakter).", 400)
+    if not is_valid_int(harga) or harga <= 0:
+        return api_error("harga harus bilangan bulat > 0.", 400)
     if status_kamar not in ("kosong", "terisi"):
         return api_error("Status kamar harus 'kosong' atau 'terisi'.", 400)
+    if fasilitas_raw is not None and not isinstance(fasilitas_raw, str):
+        return api_error("fasilitas harus berupa teks.", 400)
+    fasilitas = fasilitas_raw.strip() or None if isinstance(fasilitas_raw, str) else None
 
     try:
         with get_db_connection() as connection:
@@ -1825,7 +1966,10 @@ def api_tambah_kamar():
 @app.route("/api/kamar/<int:kamar_id>", methods=["PUT", "PATCH"])
 @api_admin_required
 def api_ubah_kamar(kamar_id):
-    data = request.get_json(silent=True) or {}
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
+
     try:
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
@@ -1833,6 +1977,7 @@ def api_ubah_kamar(kamar_id):
                     """
                     SELECT id, nomor_kamar, harga::int AS harga, status, fasilitas
                     FROM kamar WHERE id = %s
+                    FOR UPDATE
                     """,
                     (kamar_id,),
                 )
@@ -1841,19 +1986,44 @@ def api_ubah_kamar(kamar_id):
                     return api_error("Kamar tidak ditemukan.", 404)
 
                 if request.method == "PUT":
-                    nomor_kamar = str(data.get("nomor_kamar", "")).strip().upper()
+                    nomor_kamar = str(data.get("nomor_kamar") or "").strip().upper()
                     harga = data.get("harga")
-                    status_baru = str(data.get("status", lama["status"])).strip().lower()
-                    fasilitas = data.get("fasilitas")
-                    if not nomor_kamar or not isinstance(harga, int) or harga <= 0:
-                        return api_error("PUT membutuhkan nomor_kamar dan harga (> 0).", 400)
+                    status_baru = (
+                        str(data.get("status") or "").strip().lower()
+                        if "status" in data
+                        else lama["status"]
+                    )
+                    fasilitas_raw = data.get("fasilitas")
+                    if not nomor_kamar or len(nomor_kamar) > 10:
+                        return api_error("PUT membutuhkan nomor_kamar (maksimal 10 karakter).", 400)
+                    if not is_valid_int(harga) or harga <= 0:
+                        return api_error("PUT membutuhkan harga berupa bilangan bulat > 0.", 400)
+                    if fasilitas_raw is not None and not isinstance(fasilitas_raw, str):
+                        return api_error("fasilitas harus berupa teks.", 400)
+                    fasilitas = fasilitas_raw.strip() or None if isinstance(fasilitas_raw, str) else None
                 else:
-                    nomor_kamar = str(data.get("nomor_kamar", lama["nomor_kamar"])).strip().upper()
+                    nomor_kamar = (
+                        str(data.get("nomor_kamar") or "").strip().upper()
+                        if "nomor_kamar" in data
+                        else lama["nomor_kamar"]
+                    )
                     harga = data.get("harga", lama["harga"])
-                    status_baru = str(data.get("status", lama["status"])).strip().lower()
-                    fasilitas = data.get("fasilitas", lama["fasilitas"])
-                    if not nomor_kamar or not isinstance(harga, int) or harga <= 0:
-                        return api_error("nomor_kamar tidak valid atau harga harus bilangan bulat > 0.", 400)
+                    status_baru = (
+                        str(data.get("status") or "").strip().lower()
+                        if "status" in data
+                        else lama["status"]
+                    )
+                    if "fasilitas" in data:
+                        fasilitas_raw = data.get("fasilitas")
+                        if fasilitas_raw is not None and not isinstance(fasilitas_raw, str):
+                            return api_error("fasilitas harus berupa teks.", 400)
+                        fasilitas = fasilitas_raw.strip() or None if isinstance(fasilitas_raw, str) else None
+                    else:
+                        fasilitas = lama["fasilitas"]
+                    if not nomor_kamar or len(nomor_kamar) > 10:
+                        return api_error("nomor_kamar tidak valid (maksimal 10 karakter).", 400)
+                    if not is_valid_int(harga) or harga <= 0:
+                        return api_error("harga harus bilangan bulat > 0.", 400)
 
                 if status_baru not in ("kosong", "terisi"):
                     return api_error("Status kamar harus 'kosong' atau 'terisi'.", 400)
@@ -1981,7 +2151,8 @@ def api_list_token():
                     cur.execute(
                         """
                         SELECT t.id, t.token, t.kamar_id, k.nomor_kamar,
-                               t.digunakan, t.dibuat_pada, t.berlaku_sampai, t.digunakan_pada
+                               t.digunakan, t.dibuat_pada, t.berlaku_sampai, t.digunakan_pada,
+                               (t.berlaku_sampai < NOW()::timestamp) AS kedaluwarsa
                         FROM token_registrasi t
                         JOIN kamar k ON t.kamar_id = k.id
                         WHERE t.digunakan = %s
@@ -1993,7 +2164,8 @@ def api_list_token():
                     cur.execute(
                         """
                         SELECT t.id, t.token, t.kamar_id, k.nomor_kamar,
-                               t.digunakan, t.dibuat_pada, t.berlaku_sampai, t.digunakan_pada
+                               t.digunakan, t.dibuat_pada, t.berlaku_sampai, t.digunakan_pada,
+                               (t.berlaku_sampai < NOW()::timestamp) AS kedaluwarsa
                         FROM token_registrasi t
                         JOIN kamar k ON t.kamar_id = k.id
                         ORDER BY t.id DESC
@@ -2009,14 +2181,21 @@ def api_list_token():
 @app.route("/api/token", methods=["POST"])
 @api_admin_required
 def api_buat_token():
-    data = request.get_json(silent=True) or {}
-    kamar_id = data.get("kamar_id")
-    durasi_jam = data.get("durasi_jam", 168)
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
 
-    if not isinstance(kamar_id, int):
-        return api_error("kamar_id wajib berupa bilangan bulat.", 400)
-    if not isinstance(durasi_jam, int) or durasi_jam < 1:
+    kamar_id = data.get("kamar_id")
+    durasi_raw = data.get("durasi_jam")
+
+    if not is_valid_int(kamar_id) or kamar_id <= 0:
+        return api_error("kamar_id wajib berupa bilangan bulat > 0.", 400)
+    if durasi_raw is None:
         durasi_jam = 168
+    elif not is_valid_int(durasi_raw) or durasi_raw < 1 or durasi_raw > MAX_DURASI_TOKEN_JAM:
+        return api_error(f"durasi_jam harus bilangan bulat antara 1 sampai {MAX_DURASI_TOKEN_JAM}.", 400)
+    else:
+        durasi_jam = durasi_raw
 
     try:
         with get_db_connection() as connection:
@@ -2080,15 +2259,18 @@ def api_admin_list_keluhan():
 @app.route("/api/admin/keluhan/<int:keluhan_id>", methods=["PATCH"])
 @api_admin_required
 def api_admin_update_keluhan(keluhan_id):
-    data = request.get_json(silent=True) or {}
-    status_baru = str(data.get("status", "")).strip().lower()
-    catatan_admin = str(data.get("catatan_admin", "")).strip()
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
+
+    status_baru = str(data.get("status") or "").strip().lower()
+    catatan_admin = str(data.get("catatan_admin") or "").strip()
 
     try:
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT id, pengguna_id, judul, status FROM keluhan WHERE id = %s",
+                    "SELECT id, pengguna_id, judul, status FROM keluhan WHERE id = %s FOR UPDATE",
                     (keluhan_id,),
                 )
                 keluhan = cur.fetchone()
@@ -2108,7 +2290,7 @@ def api_admin_update_keluhan(keluhan_id):
                     """
                     UPDATE keluhan
                     SET status = %s,
-                        catatan_admin = %s,
+                        catatan_admin = COALESCE(%s, catatan_admin),
                         admin_id = %s,
                         selesai_pada = CASE
                             WHEN %s = 'selesai' THEN COALESCE(selesai_pada, NOW())
@@ -2183,12 +2365,54 @@ def api_admin_list_pembayaran():
         return api_error("Gagal mengambil daftar pembayaran.", 500)
 
 
+@app.route("/api/admin/pembayaran/tunai", methods=["POST"])
+@api_admin_required
+def api_admin_catat_pembayaran_tunai():
+    pengguna_id = request.form.get("pengguna_id", "").strip()
+    periode_bulan = request.form.get("periode_bulan", "").strip()
+    bukti_file = request.files.get("bukti_pembayaran")
+
+    if not pengguna_id.isdigit() or not periode_bulan:
+        return api_error("pengguna_id dan periode_bulan wajib diisi.", 400)
+
+    try:
+        tanggal_periode = parse_periode_bulan(periode_bulan)
+    except ValueError:
+        return api_error("Format periode_bulan tidak valid (gunakan YYYY-MM).", 400)
+
+    folder_bukti = os.path.join(app.root_path, "static", "uploads", "pembayaran")
+    nama_bukti, err_upload = simpan_gambar_upload(bukti_file, folder_bukti)
+    if err_upload:
+        return api_error(f"Foto bukti pembayaran tunai wajib diunggah. ({err_upload})", 400)
+
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor(row_factory=dict_row) as cur:
+                hasil, pesan, code = proses_pembayaran_tunai(
+                    cur, int(pengguna_id), tanggal_periode, nama_bukti, session["user_id"]
+                )
+        if code >= 400 or not hasil:
+            hapus_gambar_upload(folder_bukti, nama_bukti)
+            return api_error(pesan, code)
+        hasil["inbox_created"] = True
+        return api_ok(hasil, pesan, 201)
+    except Exception as e:
+        hapus_gambar_upload(folder_bukti, nama_bukti)
+        app.logger.exception("Kesalahan API catat pembayaran tunai")
+        if getattr(e, "sqlstate", None) == "23505":
+            return api_error("Pembayaran untuk periode tersebut sudah ada.", 409)
+        return api_error("Gagal mencatat pembayaran tunai.", 500)
+
+
 @app.route("/api/admin/pembayaran/<int:pembayaran_id>", methods=["PATCH"])
 @api_admin_required
 def api_admin_verifikasi_pembayaran(pembayaran_id):
-    data = request.get_json(silent=True) or {}
-    status_baru = str(data.get("status", "")).strip().lower()
-    alasan_penolakan = str(data.get("alasan_penolakan", "")).strip()
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
+
+    status_baru = str(data.get("status") or "").strip().lower()
+    alasan_penolakan = str(data.get("alasan_penolakan") or "").strip()
 
     if status_baru not in ("diterima", "ditolak"):
         return api_error("Status verifikasi harus 'diterima' atau 'ditolak'.", 400)
@@ -2199,16 +2423,24 @@ def api_admin_verifikasi_pembayaran(pembayaran_id):
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
                 cur.execute(
-                    "SELECT id, pengguna_id, periode_bulan, status FROM pembayaran WHERE id = %s",
+                    """
+                    SELECT pb.id, pb.pengguna_id, pb.periode_bulan, pb.status, pg.status_akun
+                    FROM pembayaran pb
+                    JOIN pengguna pg ON pb.pengguna_id = pg.id
+                    WHERE pb.id = %s
+                    FOR UPDATE OF pb, pg
+                    """,
                     (pembayaran_id,),
                 )
                 pb = cur.fetchone()
                 if not pb:
                     return api_error("Data pembayaran tidak ditemukan.", 404)
+                if pb["status_akun"] == "nonaktif":
+                    return api_error("Akun penghuni sudah nonaktif, verifikasi tidak dapat diproses.", 409)
                 if pb["status"] != "diproses":
                     return api_error("Hanya pembayaran berstatus 'diproses' yang dapat diverifikasi.", 409)
 
-                periode_teks = pb["periode_bulan"].strftime("%B %Y")
+                periode_teks = format_bulan_id(pb["periode_bulan"])
                 if status_baru == "diterima":
                     cur.execute(
                         """
@@ -2265,6 +2497,55 @@ def api_admin_verifikasi_pembayaran(pembayaran_id):
         return api_error("Gagal memverifikasi pembayaran.", 500)
 
 
+@app.route("/api/admin/penghuni", methods=["GET"])
+@api_admin_required
+def api_admin_list_penghuni():
+    status_filter = request.args.get("status_akun", "").strip().lower()
+    if status_filter and status_filter not in STATUS_AKUN_VALID:
+        return api_error("Filter status_akun harus aktif, pengajuan_keluar, atau nonaktif.", 400)
+
+    try:
+        with get_db_connection() as connection:
+            with connection.cursor(row_factory=dict_row) as cur:
+                if status_filter:
+                    cur.execute(
+                        """
+                        SELECT pg.id, pg.nama_lengkap, pg.no_hp, km.nomor_kamar,
+                               pg.tanggal_mulai_huni, pg.tanggal_jatuh_tempo,
+                               (pg.tanggal_jatuh_tempo - CURRENT_DATE) AS sisa_hari,
+                               pg.status_akun, pg.alasan_keluar
+                        FROM pengguna pg
+                        JOIN kamar km ON pg.kamar_id = km.id
+                        WHERE pg.status_akun = %s
+                        ORDER BY km.nomor_kamar ASC, pg.id DESC
+                        """,
+                        (status_filter,),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT pg.id, pg.nama_lengkap, pg.no_hp, km.nomor_kamar,
+                               pg.tanggal_mulai_huni, pg.tanggal_jatuh_tempo,
+                               (pg.tanggal_jatuh_tempo - CURRENT_DATE) AS sisa_hari,
+                               pg.status_akun, pg.alasan_keluar
+                        FROM pengguna pg
+                        JOIN kamar km ON pg.kamar_id = km.id
+                        ORDER BY
+                            CASE pg.status_akun
+                                WHEN 'pengajuan_keluar' THEN 1
+                                WHEN 'aktif' THEN 2
+                                ELSE 3
+                            END,
+                            km.nomor_kamar ASC
+                        """
+                    )
+                data = cur.fetchall()
+        return api_ok(data, "Daftar penghuni berhasil diambil.")
+    except Exception:
+        app.logger.exception("Kesalahan API list penghuni")
+        return api_error("Gagal mengambil daftar penghuni.", 500)
+
+
 @app.route("/api/admin/keluar-kos", methods=["GET"])
 @api_admin_required
 def api_admin_list_keluar_kos():
@@ -2293,9 +2574,12 @@ def api_admin_list_keluar_kos():
 @app.route("/api/admin/keluar-kos/<int:pengguna_id>", methods=["PATCH"])
 @api_admin_required
 def api_admin_proses_keluar_kos(pengguna_id):
-    data = request.get_json(silent=True) or {}
-    aksi = str(data.get("aksi", "")).strip().lower()
-    pesan_inbox = str(data.get("pesan_inbox", "")).strip()
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
+
+    aksi = str(data.get("aksi") or "").strip().lower()
+    pesan_inbox = str(data.get("pesan_inbox") or "").strip()
 
     if aksi not in ("setujui", "tolak"):
         return api_error("Nilai aksi harus 'setujui' atau 'tolak'.", 400)
@@ -2335,13 +2619,17 @@ def api_admin_proses_keluar_kos(pengguna_id):
                     return api_error("Akun tidak sedang mengajukan keluar kos.", 409)
 
                 cur.execute(
-                    "UPDATE pengguna SET status_akun = 'aktif' WHERE id = %s",
+                    """
+                    UPDATE pengguna
+                    SET status_akun = 'aktif', alasan_keluar = NULL
+                    WHERE id = %s
+                    """,
                     (pengguna_id,),
                 )
                 teks = pesan_inbox or "Pengajuan keluar kos ditolak. Akun Anda tetap aktif."
                 tambah_inbox(cur, pengguna_id, "keluar_kos", teks)
                 return api_ok(
-                    {"pengguna_id": pengguna_id, "status_akun": "aktif"},
+                    {"pengguna_id": pengguna_id, "status_akun": "aktif", "alasan_keluar": None},
                     "Pengajuan keluar kos ditolak.",
                 )
     except Exception:
@@ -2517,6 +2805,8 @@ def api_user_tambah_keluhan():
         return api_error("judul dan isi_keluhan wajib diisi.", 400)
     if len(judul) > 100:
         return api_error("Judul keluhan maksimal 100 karakter.", 400)
+    if len(kategori) > 50:
+        return api_error("Kategori keluhan maksimal 50 karakter.", 400)
 
     folder_upload = os.path.join(app.root_path, "static", "uploads", "keluhan")
     nama_foto, err_file = simpan_gambar_valid(daftar_file, folder_upload, max_files=3)
@@ -2601,13 +2891,17 @@ def api_user_tambah_pembayaran():
     if metode not in METODE_PEMBAYARAN_VALID:
         return api_error("metode_pembayaran harus 'tunai' atau 'non-tunai'.", 400)
 
+    try:
+        tanggal_periode = parse_periode_bulan(periode_raw)
+    except ValueError:
+        return api_error("Format periode_bulan tidak valid (gunakan YYYY-MM).", 400)
+
     folder_bukti = os.path.join(app.root_path, "static", "uploads", "pembayaran")
     nama_bukti, err_upload = simpan_gambar_upload(bukti_file, folder_bukti)
     if err_upload:
         return api_error(err_upload, 400)
 
     try:
-        tanggal_periode = parse_periode_bulan(periode_raw)
         with get_db_connection() as connection:
             with connection.cursor(row_factory=dict_row) as cur:
                 cur.execute(
@@ -2655,13 +2949,10 @@ def api_user_tambah_pembayaran():
                     cur,
                     session["user_id"],
                     "pembayaran",
-                    f"Bukti pembayaran periode {tanggal_periode.strftime('%B %Y')} telah diunggah dengan status Diproses.",
+                    f"Bukti pembayaran periode {format_bulan_id(tanggal_periode)} telah diunggah dengan status Diproses.",
                     pembayaran_id=hasil["id"],
                 )
         return api_ok(hasil, "Bukti pembayaran berhasil diunggah.", 201)
-    except ValueError:
-        hapus_gambar_upload(folder_bukti, nama_bukti)
-        return api_error("Format periode_bulan tidak valid (gunakan YYYY-MM).", 400)
     except Exception as e:
         hapus_gambar_upload(folder_bukti, nama_bukti)
         app.logger.exception("Kesalahan API tambah pembayaran")
@@ -2673,8 +2964,11 @@ def api_user_tambah_pembayaran():
 @app.route("/api/user/keluar-kos", methods=["POST"])
 @api_user_required
 def api_user_keluar_kos():
-    data = request.get_json(silent=True) or {}
-    alasan = str(data.get("alasan_keluar", "")).strip()
+    data, err_json = get_json_object()
+    if err_json:
+        return api_error(err_json, 400)
+
+    alasan = str(data.get("alasan_keluar") or "").strip()
     if not alasan:
         return api_error("alasan_keluar wajib diisi.", 400)
 
