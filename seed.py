@@ -1,54 +1,59 @@
-from werkzeug.security import generate_password_hash
-from database import get_db_connection
+import os
+from app.utils import hash_password
+from database import get_db_connection  # sesuaikan nama fungsi di database.py
 
-admin_awal = {
-    "username": "admin",
-    "password": "12345678"
-}
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
-data_kamar_awal = {
-    ("A1", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("A2", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("A3", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("A4", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("B1", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("B2", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("B3", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),
-    ("B4", 800000, "kosong", "Kasur, Lemari, Meja belajar, Listrik, Air, dan Wi-Fi termasuk"),    
-}
 
-def jalankan_seed():
+def seed_database() -> None:
+    admin_username = os.getenv("SEED_ADMIN_USERNAME", "admin")
+    admin_password = os.getenv("SEED_ADMIN_PASSWORD", "admin123")  # ganti lewat .env
+
+    kamar_awal = [
+        ("A-01", 850000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("A-02", 850000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("A-03", 950000, "kosong", "Kasur, lemari, meja belajar, AC, kamar mandi dalam"),
+        ("A-04", 950000, "kosong", "Kasur, lemari, meja belajar, AC, kamar mandi dalam"),
+        ("B-01", 750000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi luar"),
+        ("B-02", 750000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi luar"),
+    ]
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cur:
-            password_hash = generate_password_hash(admin_awal["password"])
+            # 1. Seed Admin (tidak lewat registrasi publik)
             cur.execute(
                 """
                 INSERT INTO admin (username, password)
                 VALUES (%s, %s)
                 ON CONFLICT (username) DO NOTHING
                 """,
-                (admin_awal["username"], password_hash),
+                (admin_username, hash_password(admin_password)),
             )
 
-            for nomor, harga, status, fasilitas in data_kamar_awal:
+            # 2. Seed Kamar contoh
+            for nomor_kamar, harga, status, fasilitas in kamar_awal:
                 cur.execute(
                     """
                     INSERT INTO kamar (nomor_kamar, harga, status, fasilitas)
                     VALUES (%s, %s, %s, %s)
                     ON CONFLICT (nomor_kamar) DO NOTHING
                     """,
-                    (nomor, harga, status, fasilitas),
+                    (nomor_kamar, harga, status, fasilitas),
                 )
 
         conn.commit()
-        print("sedang berhasil dijalankan.")
-        print(f"Ligin Admin -> Username: {admin_awal['username']} | Password: {admin_awal['password']}")
-    except Exception as e:
+        print(f"Seeding selesai. Admin default: '{admin_username}' | Kamar dicek: {len(kamar_awal)}.")
+    except Exception:
         conn.rollback()
-        print(f"Gagal menjalankan seeding: {e}")
+        raise
     finally:
         conn.close()
 
+
 if __name__ == "__main__":
-    jalankan_seed()
+    seed_database()

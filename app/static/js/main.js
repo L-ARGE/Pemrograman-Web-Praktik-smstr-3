@@ -29,13 +29,22 @@ const dataKamar = Array.isArray(serverData.kamar)
   : kamar;
 
 // ===== 1. Ringkasan jumlah kamar di hero =====
-const jumlahKosong = dataKamar.filter(function (k) { return k.kosong; }).length;
-document.getElementById("jmlKosong").textContent = String(jumlahKosong).padStart(2, "0");
-document.getElementById("jmlTerisi").textContent = String(dataKamar.length - jumlahKosong).padStart(2, "0");
+const jumlahKosong = dataKamar.filter(function (k) {
+  return k.kosong;
+}).length;
+document.getElementById("jmlKosong").textContent = String(
+  jumlahKosong,
+).padStart(2, "0");
+document.getElementById("jmlTerisi").textContent = String(
+  dataKamar.length - jumlahKosong,
+).padStart(2, "0");
 document.getElementById("jmlTotal").textContent = dataKamar.length;
 
-const pesanHero = encodeURIComponent("Halo Admin, saya ingin menanyakan ketersediaan kamar kos.");
-document.getElementById("linkWaHero").href = "https://wa.me/" + nomorWaAktif + "?text=" + pesanHero;
+const pesanHero = encodeURIComponent(
+  "Halo Admin, saya ingin menanyakan ketersediaan kamar kos.",
+);
+document.getElementById("linkWaHero").href =
+  "https://wa.me/" + nomorWaAktif + "?text=" + pesanHero;
 
 // ===== 2. Daftar kamar =====
 const daftarKamar = document.getElementById("daftarKamar");
@@ -49,7 +58,9 @@ if (dataKamar.length === 0) {
   dataKamar.forEach(function (k) {
     const status = k.kosong ? "kosong" : "terisi";
     const pesanKamar = encodeURIComponent(
-      "Halo Admin, saya tertarik dengan kamar " + k.kode + ". Apakah masih tersedia?"
+      "Halo Admin, saya tertarik dengan kamar " +
+        k.kode +
+        ". Apakah masih tersedia?",
     );
     const infoFasilitas = k.fasilitas
       ? '<p class="small text-secondary mb-1 text-truncate" title="' +
@@ -67,16 +78,28 @@ if (dataKamar.length === 0) {
       : '<span class="link-kecil text-secondary">SUDAH TERISI</span>';
 
     htmlKamar +=
-      '<div class="col-6 col-lg-3 item-kamar" data-status="' + status + '">' +
-        '<div class="kartu-kamar">' +
-          '<span class="badge-status ' + status + '">' + status.toUpperCase() + "</span>" +
-          '<div class="isi">' +
-            '<h5 class="fw-bold mb-0">KAMAR ' + escapeHtml(k.kode) + "</h5>" +
-            '<p class="small mb-1">Tipe ' + escapeHtml(k.tipe) + " · " + rupiah(k.harga) + " / bulan</p>" +
-            infoFasilitas +
-            aksi +
-          "</div>" +
-        "</div>" +
+      '<div class="col-6 col-lg-3 item-kamar" data-status="' +
+      status +
+      '">' +
+      '<div class="kartu-kamar">' +
+      '<span class="badge-status ' +
+      status +
+      '">' +
+      status.toUpperCase() +
+      "</span>" +
+      '<div class="isi">' +
+      '<h5 class="fw-bold mb-0">KAMAR ' +
+      escapeHtml(k.kode) +
+      "</h5>" +
+      '<p class="small mb-1">Tipe ' +
+      escapeHtml(k.tipe) +
+      " · " +
+      rupiah(k.harga) +
+      " / bulan</p>" +
+      infoFasilitas +
+      aksi +
+      "</div>" +
+      "</div>" +
       "</div>";
   });
   daftarKamar.innerHTML = htmlKamar;
@@ -87,9 +110,15 @@ const daftarFasilitas = document.getElementById("daftarFasilitas");
 fasilitas.forEach(function (f) {
   daftarFasilitas.innerHTML +=
     '<div class="col-md-4 p-4 sel-fasilitas">' +
-      '<i class="bi ' + f.ikon + ' fs-3 aksen"></i>' +
-      '<h6 class="fw-bold mt-3">' + f.nama.toUpperCase() + "</h6>" +
-      '<p class="small text-secondary mb-0">' + f.desk + "</p>" +
+    '<i class="bi ' +
+    f.ikon +
+    ' fs-3 aksen"></i>' +
+    '<h6 class="fw-bold mt-3">' +
+    f.nama.toUpperCase() +
+    "</h6>" +
+    '<p class="small text-secondary mb-0">' +
+    f.desk +
+    "</p>" +
     "</div>";
 });
 
@@ -98,11 +127,17 @@ const daftarTipe = document.getElementById("daftarTipe");
 tipeKamar.forEach(function (t) {
   daftarTipe.innerHTML +=
     '<div class="col-md-4"><div class="kartu-tipe">' +
-      '<div class="foto"></div><div class="p-3">' +
-      '<h5 class="fw-bold">TIPE ' + t.nama.toUpperCase() + "</h5>" +
-      '<p class="aksen fw-bold mb-2">' + rupiah(t.harga) + " / bulan</p>" +
-      '<p class="small text-secondary">Listrik, air, dan Wi-Fi sudah termasuk.</p>' +
-      '<a href="#status" class="link-kecil" data-pilih-tipe="' + t.nama + '">LIHAT KAMAR KOSONG</a>' +
+    '<div class="foto"></div><div class="p-3">' +
+    '<h5 class="fw-bold">TIPE ' +
+    t.nama.toUpperCase() +
+    "</h5>" +
+    '<p class="aksen fw-bold mb-2">' +
+    rupiah(t.harga) +
+    " / bulan</p>" +
+    '<p class="small text-secondary">Listrik, air, dan Wi-Fi sudah termasuk.</p>' +
+    '<a href="#status" class="link-kecil" data-pilih-tipe="' +
+    t.nama +
+    '">LIHAT KAMAR KOSONG</a>' +
     "</div></div></div>";
 });
 
@@ -111,9 +146,15 @@ const daftarLangkah = document.getElementById("daftarLangkah");
 langkah.forEach(function (l, i) {
   daftarLangkah.innerHTML +=
     '<div class="col-6 col-md mb-3">' +
-      '<div class="nomor">' + String(i + 1).padStart(2, "0") + "</div>" +
-      '<h6 class="fw-bold">' + l.judul.toUpperCase() + "</h6>" +
-      '<p class="small text-secondary">' + l.desk + "</p>" +
+    '<div class="nomor">' +
+    String(i + 1).padStart(2, "0") +
+    "</div>" +
+    '<h6 class="fw-bold">' +
+    l.judul.toUpperCase() +
+    "</h6>" +
+    '<p class="small text-secondary">' +
+    l.desk +
+    "</p>" +
     "</div>";
 });
 
@@ -131,9 +172,13 @@ function terapkanFilter(status) {
 }
 
 tombolFilter.forEach(function (tombol) {
-  tombol.addEventListener("click", function () { terapkanFilter(tombol.dataset.filter); });
+  tombol.addEventListener("click", function () {
+    terapkanFilter(tombol.dataset.filter);
+  });
 });
 
 document.querySelectorAll("[data-pilih-tipe]").forEach(function (link) {
-  link.addEventListener("click", function () { terapkanFilter("kosong"); });
+  link.addEventListener("click", function () {
+    terapkanFilter("kosong");
+  });
 });

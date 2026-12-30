@@ -61,5 +61,8 @@ const langkah = [
     judul: "Terima Token",
     desk: "Pemilik membuat token dan mengirimnya ke emailmu.",
   },
-  { judul: "Registrasi", desk: "Isi data diri dan kode token dari pemilik, lalu login." },
+  {
+    judul: "Registrasi",
+    desk: "Isi data diri dan kode token dari pemilik, lalu login.",
+  },
 ];

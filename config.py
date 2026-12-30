@@ -11,3 +11,5 @@ class Config:
     DB_USER = os.environ.get("DB_USER", "postgres")
     DB_PASSWORD = os.environ.get("DB_PASSWORD", "")
     NOMOR_WA_ADMIN = os.environ.get("NOMOR_WA_ADMIN", "6281234567890")
+    LINK_MAPS = os.environ.get("LINK_MAPS", "https://maps.google.com")
+    MAX_CONTENT_LENGTH = 10 * 1024 * 1024  # 10 MB total untuk maks. 3 foto keluhan
