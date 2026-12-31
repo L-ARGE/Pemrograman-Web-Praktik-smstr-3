@@ -8,8 +8,14 @@
       href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/global_admin.css" />
-    <link rel="stylesheet" href="css/kelola-kamar_admin.css" />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/global_admin.css') }}"
+    />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/kelola-kamar_admin.css') }}"
+    />
   </head>
   <body data-page="kelola-kamar">
     <header></header>
@@ -44,36 +50,45 @@
           <div>
             <section class="panel">
               <div class="head"><h2>Tambah / Edit Kamar</h2></div>
-              <form id="form" novalidate>
+              <form
+                id="form"
+                method="POST"
+                action="{{ url_for('admin_kamar') }}"
+                novalidate
+              >
                 <label class="label"
                   >Kode kamar<input
                     class="field"
                     id="kode"
+                    name="nomor_kamar"
                     placeholder="A9"
-                    maxlength="3"
+                    maxlength="10"
+                    required
                 /></label>
                 <label class="label"
-                  >Tipe<select class="field" id="tipe">
-                    <option>Hemat</option>
-                    <option selected>Standar</option>
-                    <option>Nyaman</option>
-                  </select></label
-                >
+                  >Fasilitas<input
+                    class="field"
+                    id="fasilitas"
+                    name="fasilitas"
+                    placeholder="Kasur, lemari, Wi-Fi"
+                /></label>
                 <label class="label"
                   >Harga per bulan<input
                     class="field"
                     id="harga"
+                    name="harga"
                     type="number"
                     min="1"
                     placeholder="1000000"
+                    required
                 /></label>
                 <label class="label"
-                  >Status<select class="field" id="status">
-                    <option>Kosong</option>
-                    <option>Terisi</option>
+                  >Status<select class="field" id="status" name="status">
+                    <option value="kosong">Kosong</option>
+                    <option value="terisi">Terisi</option>
                   </select></label
                 >
-                <button class="btn acc big">Simpan Kamar</button>
+                <button type="submit" class="btn acc big">Simpan Kamar</button>
                 <div class="extra">
                   <button type="button" class="btn" id="batal">
                     Reset Form
@@ -98,8 +113,8 @@
       </main>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-    <script src="js/data_admin.js"></script>
-    <script src="js/global_admin.js"></script>
-    <script src="js/kelola-kamar_admin.js"></script>
+    <script src="{{ url_for('static', filename='js/data_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/kelola-kamar_admin.js') }}"></script>
   </body>
 </html>

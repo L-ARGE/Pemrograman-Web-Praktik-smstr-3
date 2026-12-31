@@ -1,4 +1,4 @@
-`<!doctype html>
+<!doctype html>
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
@@ -8,11 +8,13 @@
       href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/global_admin.css" />
-    <!-- Contoh jika file ada di app/static/css/style.css -->
     <link
       rel="stylesheet"
-      href="{{ url_for('static', filename='css/style.css') }}"
+      href="{{ url_for('static', filename='css/global_admin.css') }}"
+    />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/dashboard_admin.css') }}"
     />
   </head>
   <body data-page="dashboard">
@@ -71,32 +73,39 @@
           <section class="panel">
             <div class="head">
               <h2>Status Kamar</h2>
-              <a class="btn acc" href="kelola-kamar_admin.html">Tambah Kamar</a>
+              <a class="btn acc" href="{{ url_for('admin_kamar') }}"
+                >Tambah Kamar</a
+              >
             </div>
             <div class="rooms" id="rooms"></div>
           </section>
           <section class="panel">
             <div class="head"><h2>Buat Token Registrasi</h2></div>
-            <form id="formToken" novalidate>
-              <input
-                class="field"
-                id="email"
-                type="email"
-                placeholder="Email calon penghuni"
-                aria-label="Email"
-              />
+            <form
+              id="formToken"
+              method="POST"
+              action="{{ url_for('admin_token') }}"
+              novalidate
+            >
               <select
                 class="field"
                 id="kamar"
+                name="kamar_id"
                 aria-label="Kamar kosong"
+                required
               ></select>
-              <select class="field full" id="masa" aria-label="Masa berlaku">
+              <select
+                class="field full"
+                id="masa"
+                name="durasi_hari"
+                aria-label="Masa berlaku"
+              >
                 <option value="3">Berlaku 3 hari</option>
                 <option value="7" selected>Berlaku 7 hari sejak dibuat</option>
                 <option value="14">Berlaku 14 hari</option>
               </select>
-              <button class="btn acc big full">
-                Buat &amp; Kirim Token ke Email
+              <button type="submit" class="btn acc big full">
+                Buat Token Registrasi
               </button>
             </form>
             <div id="keluar"></div>
@@ -105,8 +114,8 @@
       </main>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-    <script src="js/data_admin.js"></script>
-    <script src="js/global_admin.js"></script>
-    <script src="js/dashboard_admin.js"></script>
+    <script src="{{ url_for('static', filename='js/data_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/dashboard_admin.js') }}"></script>
   </body>
 </html>

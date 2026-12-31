@@ -8,8 +8,14 @@
       href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/global_admin.css" />
-    <link rel="stylesheet" href="css/pembayaran_admin.css" />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/global_admin.css') }}"
+    />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/pembayaran_admin.css') }}"
+    />
   </head>
   <body data-page="pembayaran">
     <header></header>
@@ -41,25 +47,42 @@
           <section class="panel" id="verif"></section>
           <section class="panel">
             <div class="head"><h2>Catat Pembayaran Tunai</h2></div>
-            <form id="form" novalidate>
+            <form
+              id="form"
+              method="POST"
+              action="{{ url_for('catat_pembayaran_tunai') }}"
+              enctype="multipart/form-data"
+              novalidate
+            >
               <label class="label"
-                >Penghuni<select class="field" id="penghuni"></select
+                >Penghuni<select
+                  class="field"
+                  id="penghuni"
+                  name="pengguna_id"
+                  required
+                ></select
               ></label>
               <label class="label"
                 >Bulan<input
                   class="field"
                   id="bulan"
+                  name="periode_bulan"
                   type="month"
                   value="2026-12"
+                  required
               /></label>
               <label class="label"
-                >Jumlah diterima<input
+                >Bukti pembayaran tunai<input
                   class="field"
-                  id="jumlah"
-                  type="number"
-                  min="1"
+                  id="bukti"
+                  name="bukti_pembayaran"
+                  type="file"
+                  accept="image/*"
+                  required
               /></label>
-              <button class="btn acc big">Simpan &amp; Terbitkan Struk</button>
+              <button type="submit" class="btn acc big">
+                Simpan &amp; Terbitkan Struk
+              </button>
             </form>
             <h3>Pratinjau Struk</h3>
             <div id="struk"></div>
@@ -69,8 +92,8 @@
       </main>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-    <script src="js/data_admin.js"></script>
-    <script src="js/global_admin.js"></script>
-    <script src="js/pembayaran_admin.js"></script>
+    <script src="{{ url_for('static', filename='js/data_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/pembayaran_admin.js') }}"></script>
   </body>
 </html>

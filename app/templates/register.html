@@ -27,6 +27,7 @@ block footer %}REGISTRASI{% endblock %} {% block konten %}
         id="regToken"
         type="text"
         name="token"
+        maxlength="255"
         value="{{ form.get('token', '') if form else '' }}"
         placeholder="Masukkan kode token"
         required
@@ -38,19 +39,9 @@ block footer %}REGISTRASI{% endblock %} {% block konten %}
         id="regNama"
         type="text"
         name="nama_lengkap"
+        maxlength="100"
         value="{{ form.get('nama_lengkap', '') if form else '' }}"
         placeholder="Masukkan nama lengkap"
-        required
-      />
-
-      <label for="regUsername">Username</label>
-      <input
-        class="form-control mb-3"
-        id="regUsername"
-        type="text"
-        name="username"
-        value="{{ form.get('username', '') if form else '' }}"
-        placeholder="Buat username untuk login"
         required
       />
 
@@ -60,19 +51,9 @@ block footer %}REGISTRASI{% endblock %} {% block konten %}
         id="regNoHp"
         type="tel"
         name="no_hp"
+        maxlength="20"
         value="{{ form.get('no_hp', '') if form else '' }}"
         placeholder="0812xxxxxxxx"
-        required
-      />
-
-      <label for="regEmail">Email</label>
-      <input
-        class="form-control mb-3"
-        id="regEmail"
-        type="email"
-        name="email"
-        value="{{ form.get('email', '') if form else '' }}"
-        placeholder="nama@email.com"
         required
       />
 

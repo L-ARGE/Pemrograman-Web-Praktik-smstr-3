@@ -8,8 +8,14 @@
       href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="css/global_admin.css" />
-    <link rel="stylesheet" href="css/token-registrasi_admin.css" />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/global_admin.css') }}"
+    />
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='css/token-registrasi_admin.css') }}"
+    />
   </head>
   <body data-page="token-registrasi">
     <header></header>
@@ -27,34 +33,34 @@
               Buat token setelah bukti pembayaran awal calon penghuni diterima
               dan dinyatakan sah.
             </p>
-            <form id="form" novalidate>
-              <label class="label"
-                >Email calon penghuni<input
-                  class="field"
-                  id="email"
-                  type="email"
-                  placeholder="hadi@mail.com"
-              /></label>
+            <form
+              id="form"
+              method="POST"
+              action="{{ url_for('admin_token') }}"
+              novalidate
+            >
               <label class="label"
                 >Kamar (hanya yang kosong)<select
                   class="field"
                   id="kamar"
+                  name="kamar_id"
+                  required
                 ></select
               ></label>
               <label class="label"
-                >Masa berlaku<select class="field" id="masa">
+                >Masa berlaku<select class="field" id="masa" name="durasi_hari">
                   <option value="3">3 hari</option>
                   <option value="7" selected>7 hari</option>
                   <option value="14">14 hari</option>
                 </select></label
               >
-              <button class="btn acc big">
-                Buat &amp; Kirim Token ke Email
+              <button type="submit" class="btn acc big">
+                Buat Token Registrasi
               </button>
             </form>
           </section>
           <section class="panel">
-            <div class="head"><h2>Pratinjau Email</h2></div>
+            <div class="head"><h2>Pratinjau Token</h2></div>
             <div class="mail" id="mail"></div>
           </section>
         </div>
@@ -65,7 +71,6 @@
               <thead>
                 <tr>
                   <th>Token</th>
-                  <th>Email</th>
                   <th>Kamar</th>
                   <th>Dibuat</th>
                   <th>Berlaku s/d</th>
@@ -82,15 +87,15 @@
           <ul class="check">
             <li>Token ada dan belum terpakai.</li>
             <li>Token belum kedaluwarsa.</li>
-            <li>Token cocok dengan email dan kamar yang dipilih.</li>
+            <li>Token cocok dengan kamar yang dipilih.</li>
             <li>Kamar masih berstatus Kosong.</li>
           </ul>
         </section>
       </main>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-    <script src="js/data_admin.js"></script>
-    <script src="js/global_admin.js"></script>
-    <script src="js/token-registrasi_admin.js"></script>
+    <script src="{{ url_for('static', filename='js/data_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/global_admin.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/token-registrasi_admin.js') }}"></script>
   </body>
 </html>

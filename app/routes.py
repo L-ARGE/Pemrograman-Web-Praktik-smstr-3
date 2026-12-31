@@ -861,7 +861,7 @@ def admin_kamar():
         app.logger.exception("Kesalahan saat memuat daftar kamar")
         flash("Gagal memuat data kamar.", "danger")
 
-    return render_template("admin_kamar.html", daftar_kamar=daftar_kamar)
+    return render_template("kelola-kamar_admin.html", daftar_kamar=daftar_kamar)
 
 
 @app.route("/admin/kamar/<int:kamar_id>/status", methods=["POST"])
@@ -1000,7 +1000,7 @@ def admin_token():
         flash("Gagal memuat data token dan kamar.", "danger")
 
     return render_template(
-        "admin_token.html",
+        "token-registrasi_admin.html",
         kamar_kosong=kamar_kosong,
         riwayat_token=riwayat_token,
         token_baru=token_baru,
@@ -1144,7 +1144,7 @@ def admin_keluhan():
         app.logger.exception("Kesalahan saat memuat keluhan admin")
         flash("Gagal memuat data keluhan.", "danger")
 
-    return render_template("admin_keluhan.html", daftar_keluhan=daftar_keluhan)
+    return render_template("keluhan_admin.html", daftar_keluhan=daftar_keluhan)
 
 
 @app.route("/admin/keluhan/<int:keluhan_id>/update", methods=["POST"])
@@ -1410,7 +1410,7 @@ def admin_pembayaran():
         flash("Gagal memuat data pembayaran.", "danger")
 
     return render_template(
-        "admin_pembayaran.html",
+        "pembayaran_admin.html",
         daftar_pembayaran=daftar_pembayaran,
         penghuni_aktif=penghuni_aktif,
     )
@@ -1692,7 +1692,7 @@ def admin_penghuni():
         app.logger.exception("Kesalahan saat memuat daftar penghuni")
         flash("Gagal memuat data penghuni.", "danger")
 
-    return render_template("admin_penghuni.html", daftar_penghuni=daftar_penghuni)
+    return render_template("penghuni_admin.html", daftar_penghuni=daftar_penghuni)
 
 
 @app.route("/admin/penghuni/<int:pengguna_id>/nonaktifkan", methods=["POST"])

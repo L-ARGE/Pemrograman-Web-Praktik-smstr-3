@@ -11,15 +11,17 @@ except ImportError:
 
 def seed_database() -> None:
     admin_username = os.getenv("SEED_ADMIN_USERNAME", "admin")
-    admin_password = os.getenv("SEED_ADMIN_PASSWORD", "admin123")  # ganti lewat .env
+    admin_password = os.getenv("SEED_ADMIN_PASSWORD", "12345678")  # ganti lewat .env
 
     kamar_awal = [
-        ("A-01", 850000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
-        ("A-02", 850000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
-        ("A-03", 950000, "kosong", "Kasur, lemari, meja belajar, AC, kamar mandi dalam"),
-        ("A-04", 950000, "kosong", "Kasur, lemari, meja belajar, AC, kamar mandi dalam"),
-        ("B-01", 750000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi luar"),
-        ("B-02", 750000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi luar"),
+        ("A-01", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("A-02", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("A-03", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("A-04", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("B-01", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("B-02", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("B-03", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
+        ("B-04", 800000, "kosong", "Kasur, lemari, meja belajar, kipas angin, kamar mandi dalam"),
     ]
 
     conn = get_db_connection()
