@@ -262,3 +262,103 @@ body.bg-light {
     border-top: 1px solid var(--garis);
   }
 }
+
+/* ===== Section Kontak ===== */
+.kontak {
+  scroll-margin-top: 66px; /* agar tidak tertutup navbar */
+  padding: 72px 0 28px;
+  background: linear-gradient(var(--bg2), var(--bg));
+  border-top: 1px solid var(--garis);
+}
+.kontak-ikon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 76px;
+  height: 76px;
+  margin-bottom: 20px;
+  border: 2px solid var(--aksen);
+  border-radius: 50%;
+  box-shadow: 0 0 0 10px rgba(232, 85, 58, 0.12);
+  color: var(--aksen);
+  font-size: 2rem;
+}
+.kontak-label {
+  color: #9aa3b5;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 2px;
+  margin-bottom: 8px;
+}
+.kontak-judul {
+  font-weight: 700;
+  font-size: clamp(1.6rem, 4vw, 2.25rem);
+}
+.kontak-desk {
+  max-width: 560px;
+  margin: 12px auto 32px;
+  color: #9aa3b5;
+  font-size: 1.05rem;
+}
+.kontak-tombol {
+  padding: 0.75rem 2rem;
+  font-weight: 700;
+  transition: transform 0.2s, box-shadow 0.2s, background-color 0.2s;
+}
+.kontak-tombol:hover,
+.kontak-tombol:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 22px rgba(232, 85, 58, 0.35);
+}
+.kontak-tombol:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.kontak-bawah {
+  max-width: 680px;
+  margin: 44px auto 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--garis);
+  color: #9aa3b5;
+  font-size: 0.85rem;
+}
+@media (max-width: 575.98px) {
+  .kontak {
+    padding-top: 56px;
+  }
+  .kontak-tombol {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kontak-tombol {
+    transition: none;
+  }
+  .kontak-tombol:hover {
+    transform: none;
+  }
+}
+
+/* ===== Foto beranda ===== */
+.hero {
+  background:
+    linear-gradient(to bottom, rgba(11, 18, 32, 0.6), rgba(11, 18, 32, 0.65) 60%, var(--bg)),
+    url("../img/halamandepan.jpeg") center / cover no-repeat;
+}
+.kartu-kamar {
+  height: 230px;
+  background:
+    linear-gradient(rgba(11, 18, 32, 0.25), rgba(11, 18, 32, 0.7)),
+    url("../img/tampilankamar.jpg") center / cover no-repeat;
+}
+.kartu-kamar .isi {
+  background: linear-gradient(to top, var(--bg) 55%, transparent);
+}
+.kartu-tipe .foto {
+  background: url("../img/tampilankamar.jpg") center / cover no-repeat;
+}
+.bagian-daftar {
+  background:
+    linear-gradient(rgba(11, 18, 32, 0.88), rgba(11, 18, 32, 0.88)),
+    url("../img/halamandepan.jpeg") center / cover no-repeat;
+}
